@@ -978,6 +978,12 @@ def split_sentences(text):
 # Sentence classification
 # --------------------------------------------------------------------------
 
+_CITE_WORDS = frozenset(
+    "a accord again also an and ante at but cf de e ex for g generally id "
+    "ibid in infra la n nn of on op post re rel see slip supra the to v "
+    "von".split())
+
+
 def is_citation_sentence(sent, in_footnote=False):
     s = sent.lstrip("“”\"'‘’ (")
     for starter in CITE_STARTERS:
@@ -1030,6 +1036,15 @@ def is_citation_sentence(sent, in_footnote=False):
                               r"during|from)\s+1[5-9]\d\d\.$|"
                               r"\b(?:in|of|to|since|until|by|before|after|"
                               r"during|from)\s+20\d\d\.$", s):
+        return True
+    # a work pin-cited "at N", with or without a parenthetical: "Webster's
+    # Third New International Dictionary, at 913 (defining “from” as ...)."
+    # The verb list is too short to trust here ("We demanded ... in NFIB,
+    # 595 U. S., at 118." is prose), so every word outside parentheses must
+    # be capitalized or one of the few lowercase words a citation uses.
+    if verb_free and re.search(r",\s*at\s+" + _PGLIST + _PARENS + r"\.$", s) \
+            and all(w in _CITE_WORDS
+                    for w in re.findall(r"(?<![\w’'])[a-z][a-z’']*", core)):
         return True
     # non-case authorities ending in a locator: "The Federalist No. 70,
     # pp. 423–424 (C. Rossiter ed. 1961).", "Declaration of Independence
@@ -1099,8 +1114,9 @@ _ANCHOR = r"([,;:][’”\"'\)\]]*|[’”])"
 # dash does NOT belong here — it joins ranges and section numbers
 # ("§1–§5", "Part III–A") that must stay whole
 # a period counts as an end only when it does not continue a dotted
-# number ("§1.07(b)" must not end at the "."):
-_END = r"(?=\s*(?:[,;:\)\]’”—]|\.(?!\w))|$)"
+# number ("§1.07(b)" must not end at the ".") and no number follows it
+# ("The Federalist No. 77" must not end at "No."):
+_END = r"(?=\s*(?:[,;:\)\]’”—]|\.(?!\w|\s+\d))|$)"
 # for bare (signal-less) § fragments: no em dash (", §12302—which
 # allows..." is a subject appositive) and no closing paren/bracket
 # (ending there would leave half of the §'s own "(a)(4)" behind)
@@ -1148,6 +1164,11 @@ _EMBEDDED_CITE_PATTERNS = [re.compile(p) for p in (
     r"(;)\s*[A-Z][\w.,’'&\- ]{0,80}?\s+v\.\s+"
     r"[A-Z][\w.’'&\-]*(?:\s+[A-Z][\w.’'&\-]*){0,6},?\s*"
     r"(?:___,?\s*)*\(\d{4}\)" + _PARENS + _END,
+    # record and rule cites: ", see, e. g., App. 8, 10–12", ", see Fed.
+    # Rule Civ. Proc. 9"
+    _ANCHOR + r"\s*" + _SEE_REQ + r"(?:App\.|Fed\.\s*Rules?\s+"
+    r"(?:(?:Civ|Crim|App)\.\s*(?:Proc\.)?|Evid\.))\s*"
+    + _PGLIST + r"(?:\([a-z0-9]{1,3}\))*" + _PARENS + _END,
     # signal + short case name: ", see Payne.", "; see Cook, at ___ (...)"
     _ANCHOR + r"\s*" + _SEE_REQ +
     r"[A-Z][\w.’'\-]+(?:\s+[A-Z][\w.’'\-]+){0,4}"
@@ -1173,6 +1194,9 @@ _EMBEDDED_CITE_PATTERNS = [re.compile(p) for p in (
     r"(?:§§?\s?(?:\([a-z0-9]{1,3}\)|\d)[\w.()–\-]*"
     r"(?:,\s*(?:and\s+)?(?:\([a-z0-9]{1,3}\)|\d)[\w.()–\-]*)*"
     r"|chs?\.\s*\d+(?:,\s*(?:and\s+)?\d+)*)" + _PARENS + _END,
+    # numbered papers: ", see, e.g., The Federalist No. 77, at 458 (...)"
+    _ANCHOR + r"\s*" + _SEE_REQ + r"(?:The\s+)?Federalist\s+No\.\s*\d+"
+    r"(?:,\s*(?:at\s+|pp?\.\s*)?" + _PGLIST + r")?" + _PARENS + _END,
     # bare statutory fragments: ",” §57b(b)", ", ch. 876"
     _ANCHOR + r"\s*" + _SEE +
     r"(?:§§?\s?(?:\([a-z0-9]{1,3}\)|\d)[\w.()–\-]*"
