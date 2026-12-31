@@ -79,7 +79,9 @@ text from the [CourtListener API](https://www.courtlistener.com/help/api/rest/).
 
 Every row has the first five filled in, apart from `corrections`, and exactly
 one of the last five. The syllabus is left out. Each footnote follows the
-sentence that refers to it, between the rows "Footnote N" and "End of note."
+sentence that refers to it, between the rows "Footnote N" and "End of note." A
+note the Court marks with an asterisk is headed "Footnote." with no number, and
+notes about counsel are left out.
 A footnote whose reference was not found comes at the end of its opinion.
 
 ## Limits
@@ -88,9 +90,8 @@ It is built for the two page layouts the Supreme Court uses, the slip opinion
 and the preliminary print. It will not do well on other courts.
 
 Its accuracy has not been measured against an opinion marked up by hand. It does
-make mistakes. In the samples, for instance, a sentence that begins just after a
-footnote number is filed as a citation (*Barnes*, row 259, and *Parrish*, row
-204).
+make mistakes. For instance, a case name is left behind when the citation after
+it is removed, as in row 104 above.
 
 State codes and C.F.R. citations are left in the sentences on purpose.
 
@@ -102,8 +103,10 @@ skipped, so output can differ. Some words cannot be repaired safely, because the
 damaged form is a word too. In *Barnes*, "when a driver flees" stays "when a
 driver fees".
 
-A hyphen at the end of a line is always taken to be a broken word, so
-"excessive-force" can come out as "excessiveforce".
+A hyphen at the end of a line may belong to the word or only mark a break. The
+parser goes by how the opinion spells the word elsewhere, and then by the same
+word list. It is sometimes wrong ("bold-face"), and without the word list it
+drops more hyphens that belong.
 
 ## If you want to find citations
 

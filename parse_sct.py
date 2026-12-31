@@ -57,7 +57,10 @@ RE_SPLIT_WATERMARK = re.compile(
 
 # Running heads that mark pages we process or skip.
 RE_HEAD_COURT = re.compile(r"^Opinion of the Court$", re.I)
-RE_HEAD_PERCURIAM = re.compile(r"^Per Curiam$", re.I)
+RE_HEAD_PERCURIAM = re.compile(
+    r"^(?:Per Curiam|Order(?: in Pending Case)?|Decree)$", re.I)
+RE_HEAD_STATEMENT = re.compile(
+    r"^Statement of (?P<name>[A-Za-z’'\- ]+?),\s*(?:C\.\s*)?J\.$", re.I)
 RE_HEAD_JUSTICE = re.compile(
     r"^(?P<name>[A-Za-z’'\- ]+?),\s*(?:C\.\s*)?J\.,\s*(?P<role>.+)$"
 )
@@ -73,6 +76,8 @@ RE_HEAD_JOINT = re.compile(
     r"^(?P<names>" + _JOINT_NAMES + r"),\s*JJ\.,\s*(?P<role>.+)$")
 RE_HEAD_JOINT_OPINION_OF = re.compile(
     r"^Opinion of (?P<names>" + _JOINT_NAMES + r"),\s*JJ\.$")
+RE_SEPARATE_ROLE = re.compile(
+    r"concurring|dissenting|respecting|statement|in chambers", re.I)
 RE_HEAD_APPENDIX = re.compile(r"^Appendix", re.I)
 RE_HEAD_SYLLABUS = re.compile(r"^Syllabus$", re.I)
 
@@ -93,7 +98,20 @@ RE_PAGE_HEADER = re.compile(
 RE_FOOTNOTE_MARKER = re.compile(r"^\s{1,5}(\d{1,2})\s*$")
 
 # Star footnote (front-matter counsel/amici notes): "  *Briefs of amici..."
-RE_STAR_FOOTNOTE = re.compile(r"^\s{1,5}\*")
+# A capital or an opening quotation mark has to follow: "*3" is a page number
+# in an online cite, and "* * *" is a divider.
+RE_STAR_FOOTNOTE = re.compile(r"^\s{0,5}\*\s?(?=[A-Z“‘`\"\[])")
+
+# ... and the ones that are about counsel, which are not opinion text. The
+# rest are the justice's own notes (Trump v. Cook, Justice Jackson's).
+RE_COUNSEL_NOTE = re.compile(
+    r"Briefs? of\b|Together with\b|"
+    r".{0,1500}?\bf(?:i)?led (?:a )?briefs?\b.{0,300}?\bamic", re.S)
+
+# The "*" in the body that a justice's own note hangs on is changed to this
+# character, so that it can't be mistaken for any other asterisk.
+STAR_REF = "\ue000"
+RE_BODY_STAR = re.compile(r"(?<=[A-Za-z0-9.,;:?!’”\"'\)\]])\*(?![\d*])")
 
 # Slip-opinion footnote zone delimiter: a line of em-dashes/underscores
 RE_FN_DELIMITER = re.compile(r"^\s*[—–_-]{4,}\s*$")
@@ -151,10 +169,10 @@ _REPORTERS = (
     r"F\.\s?4th|F\.\s?3d|F\.\s?2d|F\.|"
     r"So\.\s?[23]d|P\.\s?[23]d|N\.\s?E\.\s?[23]d|N\.\s?W\.\s?[23]d|"
     r"S\.\s?E\.\s?[23]d|S\.\s?W\.\s?[23]d|A\.\s?[23]d|"
-    r"Wall\.|How\.|Cranch|Dall\.|Pet\.|Wheat\.|Black|Stat\."
+    r"Wall\.|How\.|Cranch|Dall\.|Pet\.|Wheat\.|Black(?=,?\s+(?:at\s+)?\d)|Stat\."
 )
 RE_REPORTER_CITE = re.compile(
-    r"\d{1,4}\s+(?:" + _REPORTERS + r")"          # volume + reporter
+    r"(?<![\d$][,.:])(?<!\d)\d{1,4}\s+(?:" + _REPORTERS + r")"
     r"(?:,?\s+(?:at\s+)?\d{1,5}(?:\s*[–\-]\s*\d{1,5})?)*"  # page / pin cites
     r"(?:,\s*(?:and\s+)?n{1,2}\.\s*\d+(?:\s*[–\-]\s*\d+)?)*"  # ", n. 4"
 )
@@ -184,7 +202,7 @@ def _load_reporters():
 # and year go with them: "6 Abb. N. Cas. 474, 479-495 (NY Sup. Ct. 1879)".
 # A number followed by another abbreviation is the volume of a parallel
 # cite, not a page: "96 Md. 232, 236-239, 53 A. 923".
-_LISTED_PAGE = (r"\d{1,5}\b(?:\s*[–\-]\s*\d{1,5}\b)?"
+_LISTED_PAGE = (r"\d{1,5}[ab]?\b(?:\s*[–\-]\s*\d{1,5}[ab]?\b)?"
                 r"(?!\s+[A-Z][\w’']*\.)")
 _LISTED_NOTE = r"(?:,\s*(?:and\s+)?n{1,2}\.\s*\d+(?:\s*[–\-]\s*\d+)?)*"
 _LISTED_PAGES = (
@@ -298,7 +316,7 @@ CITE_STARTERS = (
     "See also", "See, e. g.", "See, e.g.", "See,", "See id.", "See ibid",
     "See", "Ibid", "Id.", "But see", "But cf.", "Cf.", "Accord", "Compare",
     "Contra", "E. g.", "E.g.",
-    "Brief for", "Brief in Opposition", "App.", "Tr. of Oral Arg",
+    "Brief for", "Supp. Brief", "Brief in Opposition", "App.", "Tr. of Oral Arg",
     "Pet. for Cert", "Reply Brief", "Record", "Amdt.", "Art.",
     "U. S. Const",
 )
@@ -318,7 +336,7 @@ ABBREVIATIONS = {
     "intl", "soc", "sci", "med", "mgmt", "serv", "servs", "bd", "cty", "sch",
     "amdts", "const", "pub", "regs", "ins", "exec", "mfg", "pol", "pharm",
     "hosp", "mktg", "indus", "elec", "tel", "transp", "sav", "mut", "bldg",
-    "auth", "admin", "dept", "assn", "lt", "sgt", "col", "capt", "maj",
+    "rel", "util", "constr", "auth", "admin", "dept", "assn", "lt", "sgt", "col", "capt", "maj",
     "cmdr", "adm", "cpl", "pvt", "cls", "subd", "subsec",
     # months
     "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sept", "sep", "oct",
@@ -337,7 +355,7 @@ ABBREVIATIONS = {
 # the 200-case corpus by harvest_abbreviations.py (journal names, old
 # reporters, record cites), plus predictable journal/reporter names.
 CAP_ABBREVIATIONS = {
-    "abb", "am", "appx", "barb", "burr", "bus", "ca", "cas", "chi",
+    "abb", "am", "appx", "eng", "barb", "burr", "bus", "ca", "cas", "chi",
     "colum", "cos", "dall", "eq", "exh", "geo", "harv", "hist", "nw",
     "pr", "rcd", "rec", "res", "rich", "rptr", "stan", "stats", "temp",
     "vern", "ves", "wall", "wend", "wheat",
@@ -361,7 +379,10 @@ FIELDNAMES = [
 # --------------------------------------------------------------------------
 
 # Everyday words that the system dictionary does not have.
-_EXTRA_WORDS = {"fax", "confer", "classify", "refile", "refiling", "fleeing",
+_EXTRA_WORDS = {"contend", "began", "became", "earlier", "purportedly", "airline",
+                "offshore", "girlfriend", "meantime", "longstanding",
+                "marketplace", "worldwide", "anymore", "airborne",
+                "fax", "confer", "classify", "refile", "refiling", "fleeing",
                 "rifles", "muffler", "mufflers", "firearm", "wildfire",
                 "firefighter", "factfinder", "oilfield", "nonfinal",
                 "nonofficer", "decertified", "preratification",
@@ -549,15 +570,15 @@ def classify_head(head):
     m = RE_HEAD_JOINT.match(h)
     if m:
         role = m.group("role").strip()
-        if re.match(r"^(concurring|dissenting)", role, re.I):
+        if RE_SEPARATE_ROLE.match(role):
             return ("opinion", (_joint_key(m.group("names")), role))
-    m = RE_HEAD_OPINION_OF.match(h)
+    m = RE_HEAD_OPINION_OF.match(h) or RE_HEAD_STATEMENT.match(h)
     if m:
         return ("opinion", (m.group("name").strip().upper(), "opinion"))
     m = RE_HEAD_JUSTICE.match(h)
     if m:
         role = m.group("role").strip()
-        if re.match(r"^(concurring|dissenting)", role, re.I):
+        if RE_SEPARATE_ROLE.match(role):
             return ("opinion", (m.group("name").strip().upper(), role))
     return ("other", h)
 
@@ -666,7 +687,8 @@ def parse_page(raw, carry_expected, carry_fn=None):
     ]
     for i in fn_candidates:
         following = next((l for l in content[i + 1:] if l.strip()), "")
-        if RE_FN_INLINE_MARKER.match(following):
+        if (RE_FN_INLINE_MARKER.match(following)
+                or RE_STAR_FOOTNOTE.match(following)):
             delim_idx = i
             break
     # The rule is the evidence, not how the last page ended: a footnote can
@@ -694,6 +716,8 @@ def parse_page(raw, carry_expected, carry_fn=None):
         # continuation — other number-leading lines are wrapped text
         lead = []
         while fn_zone:
+            if RE_STAR_FOOTNOTE.match(fn_zone[0]):
+                break
             m = RE_FN_INLINE_MARKER.match(fn_zone[0])
             if m:
                 num = int(m.group(1))
@@ -715,7 +739,8 @@ def parse_page(raw, carry_expected, carry_fn=None):
     else:
         fn_start = None
         for i, line in enumerate(content):
-            if RE_FOOTNOTE_MARKER.match(line) or RE_STAR_FOOTNOTE.match(line):
+            if RE_FOOTNOTE_MARKER.match(line) or (
+                    line[:1] == " " and RE_STAR_FOOTNOTE.match(line)):
                 fn_start = i
                 break
         body = content if fn_start is None else content[:fn_start]
@@ -739,6 +764,7 @@ def parse_page(raw, carry_expected, carry_fn=None):
             # that merely *starts* with a number is a wrapped continuation
             # ("16 Papers of Alexander Hamilton 145 ..." inside footnote 7).
             if m and (current_num is None
+                      or (current_num == "*" and m.group(1) == "1")
                       or (current_num.isdigit()
                           and int(m.group(1)) == int(current_num) + 1)):
                 if current_num is not None:
@@ -795,6 +821,49 @@ def _take_trailing_block(body):
 # Text assembly: lines -> flowing text
 # --------------------------------------------------------------------------
 
+# How this opinion spells its words when they don't break across lines:
+# {"optout": n} and {"opt-out": n}. parse_case() fills it in.
+_JOINED, _HYPHENATED = {}, {}
+RE_LINE_END_HYPHEN = re.compile(r"[A-Za-z0-9]+-[ \t]*\n\s*[A-Za-z]+")
+
+
+def note_spellings(text):
+    """Record the opinion's own spellings, for _keep_hyphen()."""
+    _JOINED.clear()
+    _HYPHENATED.clear()
+    text = RE_LINE_END_HYPHEN.sub(" ", text).lower()
+    for word in re.findall(r"[a-z0-9]+", text):
+        _JOINED[word] = _JOINED.get(word, 0) + 1
+    for a, b in re.findall(r"(?<![\w-])([a-z0-9]+)-(?=([a-z]+))", text):
+        _HYPHENATED[a + b] = _HYPHENATED.get(a + b, 0) + 1
+
+
+def _keep_hyphen(before, after):
+    """A line ends in a hyphen: part of the word ("time-consuming"), or only
+    there because the line ran out ("consti-tutional")?
+
+    The opinion's own spelling elsewhere decides. Failing that, the halves are
+    joined if that makes a word, and the hyphen stays if each half is one.
+    """
+    m, n = re.search(r"([A-Za-z0-9]+)-$", before), re.match(r"\w+", after)
+    if not m or not n:
+        return False
+    a, b = m.group(1), n.group(0)
+    if b[0].isdigit():
+        return True                                # "mid-1990s"
+    whole = (a + b).lower()
+    joined, hyphenated = _JOINED.get(whole, 0), _HYPHENATED.get(whole, 0)
+    if joined or hyphenated:
+        return hyphenated > joined
+    if a.isdigit():
+        return True                                # "14-year"
+    if len(a) < 2 or len(b) < 2 or not a.isalpha() or (
+            a[0].isupper() and not a.isupper()):   # a name: "Strick-land"
+        return False
+    return (not _is_word(whole)
+            and _is_word(a.lower()) and _is_word(b.lower()))
+
+
 def join_lines(lines):
     """Join wrapped lines into flowing text, handling hyphenation."""
     out = ""
@@ -803,10 +872,8 @@ def join_lines(lines):
         if not text:
             continue
         if out.endswith("-") and not out.endswith("--"):
-            # end-of-line hyphenation: join without space, drop hyphen when the
-            # pieces form a word break (keep real hyphens in compounds like
-            # "opt-out" is impossible to know; standard practice: drop it)
-            out = out[:-1] + text
+            # end-of-line hyphenation: join without a space
+            out = (out if _keep_hyphen(out, text) else out[:-1]) + text
         elif out:
             out += " " + text
         else:
@@ -817,6 +884,9 @@ def join_lines(lines):
 # --------------------------------------------------------------------------
 # Sentence splitting
 # --------------------------------------------------------------------------
+
+_WORD_ABBREVS = {"no", "art", "me", "ill", "miss", "mass", "wash", "pet", "app", "fig"}
+
 
 def split_sentences(text):
     """Split flowing text into sentences.
@@ -860,6 +930,8 @@ def split_sentences(text):
             # footnote reference digits immediately after
             k = j
             while k < n and text[k].isdigit():
+                k += 1
+            if k == j and text[k:k + 1] == STAR_REF:
                 k += 1
             fnref = text[j:k] if k > j else None
             # boundary only if followed by whitespace/end
@@ -916,6 +988,16 @@ def split_sentences(text):
                 prev_ch = (before[mword.start(1) - 1]
                            if mword and mword.start(1) > 0 else "")
                 plain_word = prev_ch in "’'" or prev_ch.isdigit()
+                if (lw in _WORD_ABBREVS and word.islower() or word == "SEC") \
+                        and nxt < n and text[nxt] not in "§0123456789":
+                    plain_word = True
+                # "..., Comment c. Snooping counts."
+                if re.search(r"\bComment [a-z]$", before) and nxt < n \
+                        and text[nxt].isupper():
+                    plain_word = True
+                if lw == "so" and prev_ch != "’" and nxt < n and re.match(r"[23]d\b", text[nxt:]):
+                    i += 1
+                    continue
                 if not plain_word and (
                         lw in ABBREVIATIONS
                         or (len(word) == 1 and word.isupper())
@@ -984,6 +1066,11 @@ _CITE_WORDS = frozenset(
     "von".split())
 
 
+_APPARATUS = frozenset("""as amended aff affd revd rev cert denied reprinted codified
+abrogated overruled grounds other by with nom sub slip quoting citing dissenting concurring part
+judgment opinion plurality curiam parte added compare et seq per eds ed trans supp seq et al ff cl pt vol no nos pp p nn""".split())
+
+
 def is_citation_sentence(sent, in_footnote=False):
     s = sent.lstrip("“”\"'‘’ (")
     for starter in CITE_STARTERS:
@@ -1014,6 +1101,20 @@ def is_citation_sentence(sent, in_footnote=False):
             break
         core = reduced
     core = RE_URL.sub(" ", core)   # "/who-we-are/" is not a verb
+    # a sentence that names a case and has ordinary lowercase words outside
+    # the name and the cite is prose, whether or not its verb is on the list
+    has_name = bool(re.search(r" v\. ", core))
+    low = re.findall(r"(?<![\w’'.])[a-z][a-z’']*(?![\w.])", core)
+    prosey = (any(w not in _CITE_WORDS and w not in _APPARATUS for w in low)
+              or (has_name and re.match(
+                  r"(?:Take|Consider|Recall|Or|And|But|Start|First|Second|Third|The|This|That|We|In)\b(?! re\b)", core)
+                  and re.match(r"(?:Take|Consider|Recall)\b", core)))
+    # a trial-court docket number or ECF number marks a court filing
+    if re.search(r"\bECF\b|\bNo\. ?(?:\d+:)?\d+[–−-] ?(?:cv|cr|mc|md)\b", sent):
+        prosey = False
+    # a trial-court docket number or ECF number marks a court filing
+    if re.search(r"\bECF\b|\bNo\. ?(?:\d+:)?\d+[–−-] ?(?:cv|cr|mc|md)\b", sent):
+        prosey = False
     verb_free = not (RE_FINITE_VERB.search(core)
                      or RE_PROSE_PRONOUN.search(core))
     # a web address marks a source citation, in body text as well as
@@ -1031,7 +1132,7 @@ def is_citation_sentence(sent, in_footnote=False):
     if re.match(r"^[A-Z][\w.,’'&§\- ]{0,60}?(?:§§?\s?[\d\w.()–\-]+)?,?\s*"
                 r"(?:at\s+)?\d{1,5}(?:\s*[–\-]\s*\d{1,5})?"
                 r"(?:,\s*\d{1,5}(?:\s*[–\-]\s*\d{1,5})?)*\.$", s) \
-            and len(s.split()) <= 8 and verb_free \
+            and len(s.split()) <= 8 and verb_free and not prosey \
             and not re.search(r"\b(?:in|of|to|since|until|by|before|after|"
                               r"during|from)\s+1[5-9]\d\d\.$|"
                               r"\b(?:in|of|to|since|until|by|before|after|"
@@ -1046,6 +1147,9 @@ def is_citation_sentence(sent, in_footnote=False):
             and all(w in _CITE_WORDS
                     for w in re.findall(r"(?<![\w’'])[a-z][a-z’']*", core)):
         return True
+    # "Restatement (Second) of Torts §652D, Comment a."
+    if s.startswith("Restatement (") and verb_free and not prosey:
+        return True
     # non-case authorities ending in a locator: "The Federalist No. 70,
     # pp. 423–424 (C. Rossiter ed. 1961).", "Declaration of Independence
     # ¶¶2, 30.", "Cong. Globe, 31st Cong., 1st Sess., 1126 (1850).",
@@ -1058,7 +1162,8 @@ def is_citation_sentence(sent, in_footnote=False):
         return True
     # scholarly works, historical documents, newspapers: a citation-style
     # tail and locator marker, and no finite verb
-    if RE_CITE_TAIL.search(s) and RE_CITE_MARKER.search(s) and verb_free:
+    if RE_CITE_TAIL.search(s) and RE_CITE_MARKER.search(s) and verb_free \
+            and not (prosey and has_name):
         return True
     # sentence that is nothing but a reporter cite plus connective tissue
     has_cite = RE_REPORTER_CITE.search(sent) or RE_LISTED_CITE.search(sent)
@@ -1068,16 +1173,16 @@ def is_citation_sentence(sent, in_footnote=False):
     stripped = re.sub(r"\b(at|n|nn|id|ibid|supra|infra|ante|post)\b\.?", "",
                       stripped, flags=re.I)
     words = re.findall(r"[A-Za-z]{2,}", stripped)
-    if len(words) <= 2 and has_cite:
+    if len(words) <= 2 and has_cite and not prosey:
         return True
     # pure case citation: "North Carolina v. Rice, 404 U. S. 244 (1971)."
-    if " v. " in sent and has_cite and len(words) <= 8:
+    if " v. " in sent and has_cite and len(words) <= 8 and not prosey:
         return True
     return False
 
 
 RE_MIDSENT_FNREF = re.compile(
-    r"(?<=[a-z’”\"\)\]])(\d{1,2})(?=[\s,;:—–\)\]]|$)"
+    r"(?<=[a-z’”\"\)\]])(\d{1,2})(?=[\s,;:—–\)\]]|$)|(" + STAR_REF + ")"
 )
 
 def extract_midsentence_fnrefs(sent):
@@ -1090,7 +1195,7 @@ def extract_midsentence_fnrefs(sent):
     refs = []
 
     def grab(m):
-        refs.append(m.group(1))
+        refs.append(m.group(1) or m.group(2))
         return ""
 
     cleaned = RE_MIDSENT_FNREF.sub(grab, sent)
@@ -1109,7 +1214,7 @@ _NREF = r"(?:,\s*(?:and\s+)?nn?\.\s*\d+(?:\s*[–\-]\s*\d+)?)*"
 _SEE = (r"(?:[Ss]ee,?\s+(?:e\.\s?g\.,?\s+)?(?:also\s+)?|[Bb]ut\s+see\s+|"
         r"[Ss]ee\s+generally\s+|[Cc]f\.\s+)?")
 _SEE_REQ = r"[Ss]ee(?:,\s*e\.\s?g\.,)?(?:\s+also)?\s+"
-_ANCHOR = r"([,;:][’”\"'\)\]]*|[’”])"
+_ANCHOR = r"([,;:](?!\d)[’”\"'\)\]]*|[’”])"
 # the em dash ends a set-off pin cite ("ante, at 14—no matter"); the en
 # dash does NOT belong here — it joins ranges and section numbers
 # ("§1–§5", "Part III–A") that must stay whole
@@ -1173,11 +1278,11 @@ _EMBEDDED_CITE_PATTERNS = [re.compile(p) for p in (
     _ANCHOR + r"\s*" + _SEE_REQ +
     r"[A-Z][\w.’'\-]+(?:\s+[A-Z][\w.’'\-]+){0,4}"
     r"(?:,\s*(?:at\s+)?" + _PGLIST + r")?(?:,\s*(?:___,?\s*)+)?"
-    + _PARENS + _END,
+    + _PARENS + _END + r"(?!,\s*(?:Inc|Corp|Co|LLC|Ltd|L\. ?P|N\. ?A|S\. ?A|Jr)\b)",
     # volume + work + page: ", 1 Annals of Cong. 382 (Rep. Clymer)",
     # ", see 5 J. Marshall, The Life of George Washington 199–200 (1807)",
     # ", 3 J. Story, Commentaries ... §1537, p. 395 (1833) (Story)"
-    _ANCHOR + r"\s*" + _SEE + r"\d{1,3}\s+"
+    _ANCHOR + r"\s*" + _SEE + r"\d{1,3}\s+(?=(?:(?:of|the|and|on|in|for|to|de|la|von|van)\s+)*[A-Z])"
     r"(?:(?:[A-Z][\w.’'&\-]*|of|the|and|on|in|for|to|de|la|von|van)[ ,]+)"
     r"{1,10}"
     r"(?:§§?\s?[\d\w.()–\-]+,?\s+)?(?:pp?\.\s*)?" + _PGLIST + _NREF
@@ -1315,7 +1420,7 @@ def strip_embedded_citations(sent):
     # doubled punctuation around a closing quote: 'regulation,”, but'
     out = re.sub(r"([,;])([”’\"'])\s*[,;]\s*", r"\1\2 ", out)
     # a stripped trailing cite can take the final period with it
-    out = out.strip()
+    out = re.sub(r"(?<=[A-Za-z]\.)\.$", "", out.strip())
     if out and out[-1] in ",;:":
         out = out[:-1] + "."
     elif re.search(r"[,;:][”’\"']+$", out):
@@ -1336,6 +1441,9 @@ def find_announcement(body_lines):
     """
     for i, line in enumerate(body_lines):
         if re.match(r"^\s{0,4}(?:Per Curiam|PER CURIAM)\.?\s*$", line):
+            return i
+        if re.match(r"^\s{0,4}Statement of (?:CHIEF |Chief )?"
+                    r"(?:JUSTICE|Justice) [A-Z]", line):
             return i
         if re.match(r"^\s{0,4}(?:CHIEF\s+JUSTICE|Chief\s+Justice|JUSTICE|"
                     r"Justice)\s+[A-Z]", line):
@@ -1375,6 +1483,29 @@ def _opening_on_page(lines):
     # the running heads say "in judgment" for the announcement's "in the"
     role = role.replace("in the judgment", "in judgment")
     return (("|".join(_byline_names(m.group("who"))), role), ann)
+
+
+def _unsigned_order(lines, continuing, nothing_yet):
+    """The text on a page of an unsigned order, or None if it isn't one.
+
+    An order of the Court has no running head, only the page header, on its
+    first page (caption, "ON APPLICATION FOR STAY", date in brackets) and on
+    those after it. Without this the whole order in Trump v. Illinois was
+    left out, and only the separate opinions were read.
+    """
+    top = next((i for i, l in enumerate(lines) if l.strip()), None)
+    if top is None or not RE_PAGE_HEADER.match(lines[top]):
+        return None
+    if continuing:
+        return lines[top + 1:]
+    if not nothing_yet or not any(
+            l.strip().startswith("SUPREME COURT OF THE UNITED STATES")
+            for l in lines[top + 1:top + 12]):
+        return None
+    date = next((i for i, l in enumerate(lines)
+                 if re.match(r"\s*\[[A-Z][a-z]+ \d{1,2}, \d{4}\]\s*$", l)),
+                None)
+    return None if date is None else lines[date + 1:]
 
 
 def _ending_before_appendix(lines):
@@ -1492,7 +1623,10 @@ def emit_footnote(writer, num, text):
                           strip_embedded_citations(sent), sent))
     has_substance = any(k == "footnote_sentence" for k, _, _ in parts)
     if has_substance:
-        writer.emit("footnote_sentence", f"Footnote {num}", original="")
+        # a note marked "*" has no number to read out
+        writer.emit("footnote_sentence",
+                    "Footnote." if num.startswith("*") else f"Footnote {num}",
+                    original="")
     for kind, value, original in parts:
         writer.emit(kind, value, original=original)
     if has_substance:
@@ -1506,6 +1640,7 @@ def process_opinion(writer, opinion_key, body_lines, footnotes):
 
     emitted_fns = set()
     para_buf = []
+    stars = iter([num for num in footnotes if num.startswith("*")])
 
     def flush():
         if not para_buf:
@@ -1515,7 +1650,18 @@ def process_opinion(writer, opinion_key, body_lines, footnotes):
         if not text:
             return
         for sent, fnref in split_sentences(text):
-            original = sent + (fnref or "")  # keep the superscript digits
+            # keep the superscript digits
+            original = (sent + (fnref or "")).replace(STAR_REF, "*")
+            lead = re.match(r"(\d{1,2})\s+(?=[“‘\[]?[A-Z])", sent)
+            if lead and lead.group(1) in footnotes \
+                    and lead.group(1) not in emitted_fns \
+                    and not RE_REPORTER_CITE.match(sent) \
+                    and not RE_LISTED_CITE.match(sent):
+                rest = re.sub(r"\([^()]*\)", " ", sent[lead.end():])
+                if (RE_FINITE_VERB.search(rest) or RE_PROSE_PRONOUN.search(rest)):
+                    emit_footnote(writer, lead.group(1), footnotes[lead.group(1)])
+                    emitted_fns.add(lead.group(1))
+                    sent = sent[lead.end():]
             sent, mid_refs = extract_midsentence_fnrefs(sent)
             all_refs = mid_refs + ([fnref] if fnref else [])
             if is_citation_sentence(sent):
@@ -1524,6 +1670,8 @@ def process_opinion(writer, opinion_key, body_lines, footnotes):
                 writer.emit("sentence", strip_embedded_citations(sent),
                             original=original)
             for ref in all_refs:
+                if ref == STAR_REF:
+                    ref = next(stars, None)
                 if ref in footnotes and ref not in emitted_fns:
                     emit_footnote(writer, ref, footnotes[ref])
                     emitted_fns.add(ref)
@@ -1540,7 +1688,7 @@ def process_opinion(writer, opinion_key, body_lines, footnotes):
     flush()
 
     # any footnotes never referenced in the text (missed refs): emit at end
-    for num in sorted(footnotes, key=lambda x: int(x)):
+    for num in sorted(footnotes, key=lambda x: int(x.lstrip("*"))):
         if num not in emitted_fns:
             emit_footnote(writer, num, footnotes[num])
 
@@ -1568,6 +1716,7 @@ def parse_case(data):
     text = RE_HTML_TAG.sub("", text)
     text = text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
     text = repair_ligatures(text)
+    note_spellings(text)
 
     pages = text.split("\x0c")
     writer = RecordWriter(case_name, docket)
@@ -1582,6 +1731,8 @@ def parse_case(data):
     open_fn = None          # number of the footnote continuing across pages
     open_fn_kept = False    # does the open footnote belong to kept content?
     carry = False           # is a footnote spilling onto the next page?
+    star_count = 0          # justices' own notes marked "*", so far
+    in_order = False        # inside an unsigned order, whose pages have no head
 
     def close_opinion():
         nonlocal body_lines, footnotes
@@ -1607,9 +1758,16 @@ def parse_case(data):
         only_footnotes = None      # None: all of the page's footnotes
         if kind == "other":
             opening, ann = _opening_on_page(page.body_lines)
+            if not opening:
+                order = _unsigned_order(page.body_lines,
+                                        in_order and last_kept,
+                                        current_key is None)
             if opening:
                 keep, info = True, opening
                 page.body_lines = page.body_lines[ann:]
+            elif order:
+                keep, info = True, ("PER CURIAM", None)
+                page.body_lines = order
             elif last_kept and current_key is not None:
                 ending = _ending_before_appendix(page.body_lines)
                 if ending:
@@ -1635,6 +1793,8 @@ def parse_case(data):
                                                    raw[:300]):
                 unread.append(pageno)
         last_kept = keep
+        in_order = bool(kind == "other" and keep and not opening
+                        and info == ("PER CURIAM", None))
 
         if keep and info != current_key:
             # Lines before the new author announcement are either the tail
@@ -1672,6 +1832,19 @@ def parse_case(data):
             # else: continuation of skipped material — drop it
 
         if keep:
+            for i, (num, fn_lines) in enumerate(page.footnotes):
+                if num != "*":
+                    continue
+                # the Court marks every such note "*", so number them here
+                own = not RE_COUNSEL_NOTE.match(join_lines(fn_lines))
+                if own:
+                    star_count += 1
+                    page.footnotes[i] = (f"*{star_count}", fn_lines)
+                for j, line in enumerate(page.body_lines):
+                    if RE_BODY_STAR.search(line):
+                        page.body_lines[j] = RE_BODY_STAR.sub(
+                            STAR_REF if own else "", line, count=1)
+                        break
             body_lines.extend(page.body_lines)
             body_lines.append("")  # page boundary = paragraph break at most
 
