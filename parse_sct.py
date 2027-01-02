@@ -346,6 +346,8 @@ ABBREVIATIONS = {
     "fla", "ga", "haw", "ill", "ind", "kan", "ky", "la", "me", "md", "mass",
     "mich", "minn", "miss", "mo", "mont", "neb", "nev", "okla", "ore", "pa",
     "tenn", "tex", "vt", "va", "wash", "wis", "wyo", "torr",
+    # "Goodell v. Jackson ex dem. Smith, 20 Johns. 693 (N. Y. Ct. Corr. Errors"
+    "dem", "corr",
 }
 
 # Abbreviations recognized only when capitalized: their lowercase forms are
@@ -362,7 +364,7 @@ CAP_ABBREVIATIONS = {
     "vand", "buff", "brook", "legis", "phil", "mag", "bull", "wkly",
     "econ", "wm", "duq", "urb", "denv", "hous", "jur",
     "how", "binn", "cow", "den", "hill", "johns", "paige", "sand",
-    "watts", "yeates",
+    "watts", "yeates", "lofft",
 }
 
 FIELDNAMES = [
@@ -885,6 +887,7 @@ def join_lines(lines):
 # Sentence splitting
 # --------------------------------------------------------------------------
 
+RE_SEE_AHEAD = re.compile(r"See(?:,?\s+(?:also|generally|e\.\s?g\.|id\.)|\s+[\d§(“])")
 _WORD_ABBREVS = {"no", "art", "me", "ill", "miss", "mass", "wash", "pet", "app", "fig"}
 
 
@@ -987,9 +990,21 @@ def split_sentences(text):
                 # sentence glues onto the next one
                 prev_ch = (before[mword.start(1) - 1]
                            if mword and mword.start(1) > 0 else "")
-                plain_word = prev_ch in "’'" or prev_ch.isdigit()
+                # (at the very start of the text prev_ch is "", which Python
+                # counts as being in any string: "F. Douglass, ..." opening a
+                # footnote was cut into "F." and the rest until Jan 2027)
+                plain_word = prev_ch != "" and (prev_ch in "’'"
+                                                or prev_ch.isdigit())
                 if (lw in _WORD_ABBREVS and word.islower() or word == "SEC") \
                         and nxt < n and text[nxt] not in "§0123456789":
+                    plain_word = True
+                # "...in Wong Kim Ark. See 169 U. S., at 688": a capital "See"
+                # after a whole word starts a new sentence
+                if len(word) > 2 and RE_SEE_AHEAD.match(text, nxt):
+                    plain_word = True
+                # "..., 105th Cong., 1st Sess. Unless and until Congress ..."
+                if word == "Sess" and re.match(r"(?!Laws)[A-Z][a-z]+,? [a-z]+ ",
+                                               text[nxt:nxt + 60]):
                     plain_word = True
                 # "..., Comment c. Snooping counts."
                 if re.search(r"\bComment [a-z]$", before) and nxt < n \
@@ -1001,7 +1016,9 @@ def split_sentences(text):
                 if not plain_word and (
                         lw in ABBREVIATIONS
                         or (len(word) == 1 and word.isupper())
-                        or (word[:1].isupper() and lw in CAP_ABBREVIATIONS)):
+                        or (word[:1].isupper() and lw in CAP_ABBREVIATIONS)
+                        or (word == "Arts" and nxt < n
+                            and text[nxt].isdigit())):      # "Arts. 11, 26"
                     i += 1
                     continue
                 # any token directly before a journal designator is an
@@ -1347,6 +1364,168 @@ def _url_cite_repl(m):
     return m.group(1)
 
 
+# --- Citations recognized by their shape ---------------------------------
+# The patterns above each know one form of citation. Treatises, dictionaries,
+# the Congressional Globe and letters come in too many forms to list (Trump v.
+# Barbara, Jan 2027), but they share a shape. They follow a comma or a closing
+# quote, they start like a source ("J. Worcester, Dictionary ...", "Cong.
+# Globe", "see ..."), they have no ordinary lowercase word outside their
+# parentheses, and they end in a page, a section or a year.
+_SHAPE_SIGNAL = (
+    r"(?:(?:[Bb]ut\s+)?[Ss]ee(?:\s+also|\s+generally)?(?:,\s*e\.\s?g\.)?,?|"
+    r"[Cc]f\.|[Cc]ontra,?|[Aa]ccord,?|[Qq]uoting|[Cc]iting)\s+")
+_SHAPE_AUTHOR = (r"(?:[A-Z]\.\s?)+(?:(?:de|von|van|la|du)\s+)?"
+                 r"[A-Z][\w’'\-]+")
+RE_SHAPE_START = re.compile(
+    r"(?P<sig>" + _SHAPE_SIGNAL + r")?(?P<body>"
+    # "J. Worcester, D...", "2 A. Scalia & B. Garner, R..."
+    r"(?:\d{1,3}\s+)?" + _SHAPE_AUTHOR + r"(?:(?:,\s*" + _SHAPE_AUTHOR
+    + r")*,?\s*&\s*" + _SHAPE_AUTHOR + r")?(?:,\s*[JS]r\.)?,\s+[A-Z“‘\d]"
+    r"|(?:Cong\.\s?(?:Globe|Rec\.)|\d+\s+Cong\.\s?Rec\.|"
+    r"\d+\s+Annals\s+of\s+Cong|Tr\.\s+of\s+Oral\s+Arg|Letter\s+from\s+[A-Z]|"
+    r"(?P<act>Act\s+of\s+[A-Z][a-z]{2,4}\.?\s\d{1,2},\s\d{4},\s"
+    r"(?:ch\.|§|\d+\sStat)))"
+    # anything else needs a signal or a closing quote in front of it
+    r"|(?P<weak>[Aa]nte|[Pp]ost|[Ss]upra|[Ii]nfra|[Ii]d\.|[A-Z\d§“]))")
+RE_SHAPE_AUTHOR_FIRST = re.compile(r"(?:\d+\s+)?" + _SHAPE_AUTHOR + ",")
+RE_SHAPE_ANCHOR = re.compile(
+    r"[,;:]\s+(?=\S)|[,;.]?’?\s?”\s+(?=\S)|,\s?’\s+(?=\S)")
+# the lowercase words a title or a citation may contain
+_SHAPE_WORDS = frozenset("""a an and as at by for from in into of on or the to
+with under upon between against over ante post supra infra id ibid n nn p pp pt
+ch col cols cl art vol no nos ed eds rev trans comp comps tit sess cong st nd
+rd th d see also cf e g de la von van et al seq v ex rel dem slip op note
+hereinafter passim""".split())
+RE_SHAPE_LOCATOR = re.compile(
+    r"(?:\d+[a-z]?|[–-]\s?\d+|§+\s?[\d\w.()–-]+|_{2,}|\bpassim)$")
+_SHAPE_YEAR = r"\((?:[^()]*\D)?(?:1[5-9]|20)\d\d\)"
+RE_SHAPE_YEAR = re.compile(_SHAPE_YEAR)
+RE_SHAPE_STRONG = re.compile(
+    _SHAPE_YEAR + r"|,\s*pp?\.\s?\d|\bSess\.|Oral Arg\. \d|\bDigest \d|"
+    r"Cong\. ?(?:Rec|Globe)|\bat \d|§|\bStat\. \d")
+RE_SHAPE_DATE_END = re.compile(
+    r"[,\s](?:Jan|Feb|Mar|Apr|May|June|July|Aug|Sept|Oct|Nov|Dec)\.?\s\d{1,2}$")
+# "Plessy, 163 U. S., at 559" after a quote: the case name is kept, because it
+# tells the listener who is quoted; the older patterns take the rest
+RE_SHAPE_CASE = re.compile(
+    r"\d+ (?:U\. ?S\.(?! ?C)|S\. ?Ct\.|F\.|Wall\.|How\.|Pet\.|Cranch|"
+    r"Wheat\.|Dall\.)")
+RE_SHAPE_CHAIN = re.compile(
+    r";\s+(?:" + _SHAPE_SIGNAL + r"|id\.,|\d+\s|" + _SHAPE_AUTHOR + ")")
+# ", and Justice Story, see ...": prose goes on, or another cite starts
+RE_SHAPE_NEXT = re.compile(
+    r",\s+(?:(?:[Ss]ee|[Cc]f\.)\s|(?:and\s+)?(?:Chief |Associate )?(?:Justice|"
+    r"Chancellor|Judge|Senator|Representative|Professor|President)\s)")
+RE_SHAPE_LEADIN = re.compile(
+    r"(?:for example|for instance|such as|including|e\. ?g\.),?\s*$")
+# what may trail the cite: ", and n. 4", ", cols. 1–2", ", 9"
+RE_SHAPE_TRAIL = re.compile(
+    r"(?:,\s*(?:and\s+)?nn?\.\s?\d+(?:[–-]\d+)?(?:,\s*\d+(?![\w ]))*|"
+    r",\s*cols?\.(?:\s*\d+(?:[–-]\d+)?)?|"
+    r",\s*\d+(?:[–-]\d+)?(?=\s*[—);.,]))+")
+
+
+def _shape_end(s, start, body, signal, depth):
+    """Where the citation that starts at `start` ends, or None."""
+    level = depth[start]
+    end = None
+    i, n = body, len(s)
+
+    def has_locator(stop):
+        span = s[start:stop]
+        core = re.sub(r"\s*" + _PAREN, "", span).rstrip()
+        return ((RE_SHAPE_LOCATOR.search(core) or RE_SHAPE_YEAR.search(span))
+                and not RE_SHAPE_DATE_END.search(core))
+
+    while i < n:
+        c = s[i]
+        if depth[i] < level:          # the parenthesis around it closes
+            return i if has_locator(i) else end
+        if depth[i] == level:
+            if c.islower() and not re.match(r"[\w’']", s[i - 1]):
+                word = re.match(r"[a-z’'\-]*", s[i:]).group()
+                if not word or word.strip("’'") not in _SHAPE_WORDS:
+                    return end
+                i += len(word)
+                continue
+            if c == "—":
+                return i if has_locator(i) else end
+            if c == "“" and not signal:
+                return end
+            if c in ",;:" or (c == "."
+                              and re.match(r"\.[)”’\s]*$", s[i:])):
+                if has_locator(i):
+                    end = i
+                if end is not None and (
+                        (c == ";" and not RE_SHAPE_CHAIN.match(s, i))
+                        or (c == "," and RE_SHAPE_NEXT.match(s, i))):
+                    return end
+        i += 1
+    return n if has_locator(n) else end
+
+
+def shaped_citations(s):
+    """[(start, end)] of the citations inside a sentence, found by shape."""
+    depth, quoted = [], []            # of each character; quotes are “ ”
+    d = q = 0
+    for c in s:
+        if c == ")":
+            d = max(0, d - 1)
+        depth.append(d)
+        quoted.append(q)
+        if c == "(":
+            d += 1
+        elif c in "“”":
+            q = c == "“"
+    found, last = [], -1
+    for a in RE_SHAPE_ANCHOR.finditer(s):
+        start = a.end()
+        if start < last or quoted[start]:
+            continue
+        m = RE_SHAPE_START.match(s, start)
+        if not m:
+            continue
+        signal, after_quote = bool(m.group("sig")), "”" in a.group()
+        if m.group("weak") and not signal and not (
+                after_quote and m.group("weak")[0].isupper()):
+            continue
+        end = _shape_end(s, start, m.start("body"), signal, depth)
+        if end is None:
+            continue
+        if RE_SHAPE_LEADIN.search(s[:start]):
+            last = end                # "see, for example, D. Faust, ...; ..."
+            continue
+        span = s[start:end]
+        if m.group("act"):            # a statute's cite ends at its Stat. page
+            stat = re.search(r"\bStat\. \d+(?:[–-]\s?\d+)?", span)
+            if not stat:
+                continue
+            end = start + stat.end()
+            span = s[start:end]
+        if not signal and (" v. " in span
+                           or (RE_SHAPE_CASE.search(span)
+                               and not RE_SHAPE_AUTHOR_FIRST.match(span))):
+            continue
+        if not RE_SHAPE_STRONG.search(span) and (
+                not (signal or after_quote)
+                or (m.group("weak") and not (
+                    after_quote and "," in span
+                    and re.search(r"[A-Za-z]\.? \d+(?:[–-]\s?\d+)?$", span)))):
+            continue
+        trail = RE_SHAPE_TRAIL.match(s, end)
+        if trail:
+            end = trail.end()
+        found.append((start, end))
+        last = end
+    return found
+
+
+def strip_shaped_citations(s):
+    for start, end in reversed(shaped_citations(s)):
+        s = s[:start] + s[end:]
+    return re.sub(r",((?:\s?[’”])+)\s*—", r"\1—", s)   # '...decide,” —it'
+
+
 def strip_embedded_citations(sent):
     """Remove citation matter embedded in a substantive sentence.
 
@@ -1358,6 +1537,9 @@ def strip_embedded_citations(sent):
     Scarborough v. United States, 431 U. S. 563 (1977), this Court..."
     -> "In Scarborough v. United States, this Court..."
     """
+    sent = strip_shaped_citations(sent)
+    # the one reporter without a volume number: "..., Lofft. 1, 98 Eng. Rep."
+    sent = re.sub(r",\s*Lofft\.?\s+\d+(?=,)", "", sent)
     out = RE_REPORTER_CITE.sub("", sent)
     out = RE_FURNITURE_PAREN.sub("", out)
     # web addresses before the other patterns, which would otherwise pick
@@ -1425,7 +1607,9 @@ def strip_embedded_citations(sent):
         out = out[:-1] + "."
     elif re.search(r"[,;:][”’\"']+$", out):
         out = re.sub(r"[,;:]([”’\"']+)$", r".\1", out)
-    return out
+    # '...the common law,”.' -> '...the common law.”'
+    out = re.sub(r",((?:\s?[’”])+)\.$", r".\1", out)
+    return re.sub(r"(?<=[a-z])\.\.$", ".", out)           # "et seq.."
 
 
 # --------------------------------------------------------------------------
